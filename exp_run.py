@@ -14,6 +14,7 @@ vqe_ponte                   vqe_ponte                         gate do VQE
 tese_instancias             <pasta de cada bloco>             gate das tuplas (C, V, L)
 vies_perfil                 vqe_cutoff_config/igual|desigual  o caso 12/8 é viés de perfil? (critérios C1-C4)
 energia_configuracao        vqe_cutoff_config/igual|desigual  C=5, V=2, d=5,7,9: topk do fundamental e λ (artigo)
+tsp_configuracao            vqe_cutoff_config/tsp             C=5, V=1 (TSP), d=5,7,...,27: fundamental decodificado em todos os cutoffs
 energia_cutoff              vqe_cutoff                        C=5 fixo; V=1 (TSP) e V=2 (VRP); d = 5, 7, ..., 29 (13 cutoffs cada)
 camadas                     vqe_camadas                       6 execuções (C=5, V=2, semente 42, cutoff 7; L=1..6)
 rota_boa                    vqe_rota_boa                      24 execuções (C=3-6 x V=1,2 x cutoff C+0/1/2; L=2)
@@ -77,7 +78,7 @@ HP_VARIANTES = {
 # cutoffs de 5 a 29, de 2 em 2. LIMITE É A MEMÓRIA: o script estima o uso antes de
 # cada cutoff e PULA os que passarem de MEMORIA_MAX_GB. Ajuste ao RAM disponível
 # (com R=4: d=21 ~ 7 GB, d=25 ~ 17 GB, d=29 ~ 36 GB).
-PASTA_ENERGIA = "vqe_cutoff_new"
+PASTA_ENERGIA = "vqe_cutoff"
 CUTOFFS_ENERGIA = tuple(range(5, 30, 2))
 CIDADES_ENERGIA = 5                    # FIXO: o número de cidades não varia
 VEICULOS_ENERGIA = (1, 2)              # 1 = TSP;  2 = VRP (capacidade ativa)
@@ -97,11 +98,25 @@ MEMORIA_MAX_GB = "auto"
 # pode cobrir qualquer cutoff da lista (ex.: tuple(range(5, 26, 2)), que é demorado
 # por causa da diagonalização em d alto, não da decodificação).
 PASTA_CONFIG = "vqe_cutoff_config"
-# CUTOFFS_CONFIG = (5, 7, 9, 13)      # para todos de 5 a 25: tuple(range(5, 26, 2))
-CUTOFFS_CONFIG = tuple(range(5, 26, 2)) #(5, 7, 9)
+CUTOFFS_CONFIG = (5, 7, 9, 13)      # para todos de 5 a 25: tuple(range(5, 26, 2))
 CIDADES_CONFIG = 5
 VEICULOS_CONFIG = (2,)
 CAPACIDADES_CONFIG = {"igual": "auto_ou_desigual", "desigual": "desigual"}
+
+# ---- TSP: fundamental decodificado em TODOS os cutoffs (Resultados, Seção 4, caminho 2) --
+# Mesma instância do estudo de energia (C=5, semente 42), V=1, mesma capacidade (Q_VAL,
+# inativa no TSP) e mesmos λ (λ_col=182,52, λ_gap=100,01, λ_veh=λ_cap=0, λ_disc=5,
+# λ_ph=0, gap_form=soma). Decodificação só nas 120 = 5! configurações válidas.
+# Saídas em vqe_cutoff_config/tsp: energia_cutoff.csv, runs/energia_cutoff_c5_v1.json
+# (com "topk"), parametros_hamiltoniano.txt, resultado_tsp_configuracao.txt,
+# tsp_por_cutoff.csv e figures/rho_vs_cutoff_tsp_vrp.png (TSP + VRP igual + desigual).
+# E0 é comparado com o do estudo de energia (vqe_cutoff/runs/energia_cutoff_c5_v1.json).
+# d = 29 não cabe nos 32 GB. Pela estimativa do próprio código, d = 27 pede ~20 GB
+# (abaixo dos ~22 GB do limite "auto"); se ainda assim aparecer PULADO_MEMORIA, é
+# esse limite que decide.
+PASTA_TSP = f"{PASTA_CONFIG}/tsp"
+CUTOFFS_TSP = tuple(range(5, 28, 2))   # 5, 7, ..., 27  (12 cutoffs)
+CIDADES_TSP = 5
 
 # ---- teste do viés de perfil no caso 12/8 (pendência do artigo) -------------------------
 # Parte A lê o fundamental decodificado do bloco energia_configuracao (rode-o antes ou
@@ -195,7 +210,8 @@ EXECUTAR = {
     # Cidades FIXAS em 5; varia apenas o cutoff; duas versões: V=1 (TSP) e V=2 (VRP).
     "informacao_sistema": False,            # memória e CPUs do servidor (sem sudo); vai para vqe_cutoff/sistema.txt
     "energia_cutoff": False,                # C=5; V=1 (TSP) e V=2 (VRP); cutoffs 5, 7, ..., 29
-    "vies_perfil": True,                   # o 12/8 é viés de perfil? (artigo) -> vqe_cutoff_config/igual|desigual
+    "tsp_configuracao": True,               # C=5, V=1, d=5..27: fundamental do TSP decodificado -> vqe_cutoff_config/tsp
+    "vies_perfil": False,                  # o 12/8 é viés de perfil? (artigo) -> vqe_cutoff_config/igual|desigual
     "energia_configuracao": False,          # C=5, V=2, d=5,7,9, capacidade igual e desigual: topk + λ -> vqe_cutoff_config
     # --- VQE (desligado; o estudo de energia NÃO usa VQE nem a ponte) ----------------------
     "camadas": False,                       # C=5, V=2, semente 42, cutoff 7, L=1..6 -> pasta vqe_camadas
@@ -389,6 +405,35 @@ def main():
                         decodificar_ate=max(CUTOFFS_CONFIG))
                     print(f"\n##### C={CIDADES_CONFIG} V={V_e} capacidade {nome_q} #####")
                     EC.resumo_energia_cutoff(linhas_e, metricas_e)
+
+    if EXECUTAR["tsp_configuracao"]:
+        import dataclasses
+
+        import exp_energia_cutoff as EC
+        import exp_tsp_config as TC
+        from exp_vqe_tese import HBAR, _hamiltoniano, _q_texto, montar_instancia
+
+        # parâmetros do Hamiltoniano do TSP (devem repetir os do estudo de energia)
+        with saida("parametros_hamiltoniano.txt", PASTA_TSP):
+            g_p, D_p, dem_p, Q_p = montar_instancia(CIDADES_TSP, 1, 42, Q_VAL, (1, 5), FOLGA)
+            inst_p, par_p = _hamiltoniano(CIDADES_TSP, 1, D_p, dem_p, Q_p)
+            print(f"HBAR = {HBAR}   C={CIDADES_TSP} V=1  M={inst_p.M}  R={inst_p.R}  "
+                  f"Q={_q_texto(Q_p)}  demandas={list(dem_p)}")
+            for chave, valor in dataclasses.asdict(par_p).items():
+                print(f"  {chave} = {valor}")
+        # energia, decodificação e topk em todos os cutoffs
+        with saida("resultado_tsp_configuracao.txt", PASTA_TSP):
+            linhas_t, metricas_t = EC.energia_vs_cutoff(
+                C=CIDADES_TSP, V=1, cutoffs=CUTOFFS_TSP, pasta=PASTA_TSP,
+                Q_val=Q_VAL, folga=FOLGA, memoria_max_gb=MEMORIA_MAX_GB,
+                decodificar_ate=max(CUTOFFS_TSP), decodificacao="valida", salvar_topk=True)
+            print(f"\n##### C={CIDADES_TSP} V=1 (TSP) #####")
+            EC.resumo_energia_cutoff(linhas_t, metricas_t)
+            TC.resumo_tsp(PASTA_TSP, PASTA_ENERGIA, C=CIDADES_TSP, V=1)
+            TC.figura_rho([("TSP", PASTA_TSP, 1),
+                           ("VRP 10/10", f"{PASTA_CONFIG}/igual", 2),
+                           ("VRP 12/8", f"{PASTA_CONFIG}/desigual", 2)],
+                          PASTA_TSP, C=CIDADES_TSP)
 
     if EXECUTAR["vies_perfil"]:
         import exp_vies_perfil as VP

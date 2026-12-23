@@ -284,7 +284,10 @@ def energia_vs_cutoff(C=5, V=2, cutoffs=tuple(range(5, 30, 2)), pasta="vqe_cutof
                          gs_p_otima=est["p_otima"], gs_p_valid=est["p_valid"],
                          gs_top_otima=int(est["top_otima"]), gs_custo_dec=custo_dec,
                          gs_ok_custo=int(dec is not None and abs(custo_dec - c_star) < 1e-9),
-                         gs_top_custo=est["top_custo"], gs_top_massa=est["top_massa"])
+                         gs_top_custo=est["top_custo"], gs_top_massa=est["top_massa"],
+                         # P(ótima | válida) do fundamental e o mesmo valor ao acaso
+                         # (uniforme nas configurações válidas): critério fraco da Tabela 5.5
+                         gs_p_ot_cond=est["p_ot_cond"], acaso_p_ot_cond=est_u["p_ot_cond"])
             if salvar_topk:
                 topk[d] = _topk(dist, inst, D, optset, req, cap)
             if V > 1:
